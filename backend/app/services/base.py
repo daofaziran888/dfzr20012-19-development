@@ -1,9 +1,51 @@
 """模块服务基类：共享查询、登记、动作和统计骨架，业务差异留在各模块文件。"""
 from __future__ import annotations
 
+from datetime import datetime
+import re
 from typing import Any
 
 from app.store import store
+
+CLAUSE_TOKEN = re.compile(r"第\s*[0-9零一二三四五六七八九十百千]+\s*条")
+
+
+def clause_key_of(text: Any) -> str:
+    """从条款文本提炼互斥分组键（第N条）；无条款号时返回空串，不参与互斥分组。"""
+    match = CLAUSE_TOKEN.search(str(text or ""))
+    if not match:
+        return ""
+    return re.sub(r"\s+", "", match.group(0))
+
+
+def next_draft_info(rows: list[dict[str, Any]], clause_key: str) -> tuple[int, dict[str, Any] | None]:
+    """给定同条款既有记录，返回（下一版次, 被接替的最新记录）。无既有记录时版次为1。"""
+    if not clause_key:
+        return 1, None
+    siblings = [
+        row for row in rows
+        if row.get("_clause_key") == clause_key and row.get("status") != "已撤回"
+    ]
+    if not siblings:
+        return 1, None
+    latest = max(siblings, key=lambda row: int(row.get("_draft_version") or 1))
+    return int(latest.get("_draft_version") or 1) + 1, latest
+
+
+def now_iso() -> str:
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def record_history(row: dict[str, Any], action: str, actor: str, detail: str) -> None:
+    """在记录上追加一条流转历史，供事后复核每次办理如何完成流转。"""
+    history = row.setdefault("_history", [])
+    history.append({
+        "time": now_iso(),
+        "action": action,
+        "actor": actor,
+        "status": row.get("status", ""),
+        "detail": detail,
+    })
 
 
 class BaseModuleService:
